@@ -78,7 +78,14 @@
     },
     "server.grants.list": {},
     "server.grants.withdraw": {},
-    "portal.grants": {}
+    "portal.grants": {},
+    "portal.auth.google": {
+      "origins": [
+        "https://accounts.google.com",
+        "https://oauth2.googleapis.com",
+        "https://www.googleapis.com"
+      ]
+    }
   },
   "attestation_rubric": {
     "_comment": "Owner decisions: no method is High without Apple attestation (none available without MDM / a Developer membership). Medium means device and program both verified, or a trusted platform observation. Unlisted methods are Low.",

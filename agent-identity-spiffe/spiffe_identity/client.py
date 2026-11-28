@@ -126,7 +126,7 @@ class Client:
         return self._call("server.grants.list", "GET", "/v1/grants")
 
     def create_grant(self, principal: str, agent_spiffe_id: str, scopes: list[str], minutes: int,
-                     created_by: str, note: str = "") -> dict:
+                     created_by: str, note: str = "", principal_verified: bool = False, verified_by: str = "") -> dict:
         from .lifecycle import LifecycleError, scope_type
         try:
             types = sorted({scope_type(x) for x in scopes})
@@ -134,7 +134,8 @@ class Client:
             raise ServerError(str(e)) from e
         return self._call("server.grants.create", "POST", "/v1/grants",
                           {"principal": principal, "agent_spiffe_id": agent_spiffe_id, "scopes": scopes,
-                           "minutes": minutes, "created_by": created_by, "note": note},
+                           "minutes": minutes, "created_by": created_by, "note": note,
+                           "principal_verified": principal_verified, "verified_by": verified_by},
                           principal=principal, agent_spiffe_id=agent_spiffe_id, minutes=minutes, scope_types=types)
 
     def withdraw_grant(self, grant_id: str, withdrawn_by: str) -> dict:

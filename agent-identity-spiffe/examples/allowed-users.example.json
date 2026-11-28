@@ -1,0 +1,7 @@
+{
+  "_comment": "Copy to .data/allowed-users.json (git-ignored; emails are personal data) and replace the placeholders. Admins approve agents, devices, builds and revocations; users can only delegate their own access.",
+  "admins": [
+    "<your Google account email>"
+  ],
+  "users": []
+}

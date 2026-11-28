@@ -36,7 +36,10 @@ Security model (no login)
 
 from __future__ import annotations
 
+import contextvars
 import hmac
+import html as html_mod
+import urllib.parse
 import ipaddress
 import json
 import logging
@@ -46,6 +49,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 
 from . import config as config_mod, pipeline
+from .auth import GOOGLE_AUTHORIZE, GOOGLE_TOKEN, AuthError, GoogleAuth
 from .client import Client, ServerError
 from .nodes import attestation_method, confidence
 from .toolpolicy import ToolDenied, ToolGate
@@ -77,9 +81,11 @@ class Portal:
     """Request handling, independent of the HTTP plumbing (so it is easy to test)."""
 
     def __init__(self, cfg: dict, approver: str, client: Client | None, gate: ToolGate,
-                 use_llm: bool | None = None, token: str | None = None, plan=pipeline.plan):
-        if not approver.strip():
-            raise PortalError("--approver is required: it is recorded on every entry approved from the portal")
+                 use_llm: bool | None = None, token: str | None = None, plan=pipeline.plan,
+                 auth: GoogleAuth | None = None):
+        self.auth = auth
+        if auth is None and not approver.strip():
+            raise PortalError("--approver is required when Google sign-in isn't configured: it is recorded on every approval")
         p = config_mod.section(cfg, "portal")
         self.host = config_mod.require(p, "listen_host", str, "portal")
         self.port = config_mod.require(p, "listen_port", int, "portal")
@@ -87,12 +93,23 @@ class Portal:
         self.scan_path = pipeline.scan_file(cfg)
         if not self.scan_path:
             raise PortalError("portal.scan_file is required (where the last scan is saved)")
-        self.cfg, self.approver, self.client, self.use_llm = cfg, approver.strip(), client, use_llm
+        self.cfg, self._typed_approver, self.client, self.use_llm = cfg, approver.strip(), client, use_llm
         self.token = token or secrets.token_urlsafe(32)
         self.gate = gate
         self._plan = plan
         self._scan_lock = threading.Lock()
         self.allowed_hosts = self._allowed_hosts()
+
+    # ---- who is acting ----------------------------------------------------------
+
+    def approver_now(self) -> str:
+        sess = _current_session.get()
+        return sess.email if sess else self._typed_approver
+
+    def _require_admin(self) -> None:
+        sess = _current_session.get()
+        if self.auth is not None and (sess is None or sess.role != "admin"):
+            raise PortalError("this action needs an admin account")
 
     def _allowed_hosts(self) -> set[str]:
         names = {self.host, "localhost", "127.0.0.1", "[::1]"}
@@ -109,6 +126,13 @@ class Portal:
             return self.client.list_entries(), ""
         except (ServerError, ToolDenied) as e:
             return None, str(e)
+
+    def _auth_view(self) -> dict:
+        sess = _current_session.get()
+        if self.auth is None:
+            return {"mode": "typed", "verified": False, "role": "admin"}
+        return {"mode": "google", "verified": True, "email": sess.email if sess else "", "name": sess.name if sess else "",
+                "role": sess.role if sess else ""}
 
     def _devices(self) -> tuple[list[dict] | None, list[dict] | None, str]:
         if self.client is None or "server.nodes.list" not in self.gate.policy.tools:
@@ -149,7 +173,8 @@ class Portal:
             "trust_domain": self.cfg["trust_domain"],
             "config": self.cfg.get("_config_name", ""),
             "sources": sorted((self.cfg.get("discovery") or {}).keys()),
-            "approver": self.approver,
+            "approver": self.approver_now(),
+            "auth": self._auth_view(),
             "llm_enabled": bool(llm_cfg.get("enabled", False) if self.use_llm is None else self.use_llm),
             "scan": snap,
             "scan_error": snap_error,
@@ -170,6 +195,7 @@ class Portal:
     # ---- actions --------------------------------------------------------------
 
     def scan(self) -> dict:
+        self._require_admin()
         if not self._scan_lock.acquire(blocking=False):
             raise PortalError("a scan is already running")
         try:
@@ -182,6 +208,7 @@ class Portal:
         return self.state()
 
     def approve(self, proposal_id: str) -> dict:
+        self._require_admin()
         snap = pipeline.load_snapshot(self.scan_path, self.cfg["trust_domain"])
         if snap is None:
             raise PortalError("there is no saved scan yet")
@@ -196,13 +223,14 @@ class Portal:
         with self.gate.action("portal.approve", proposal_id=proposal_id, spiffe_id=match["spiffe_id"]) as summary:
             entry = self.client.create_entry({
                 "spiffe_id": match["spiffe_id"], "selectors": w["selectors"], "source": w["source"],
-                "assigned_by": match["assigned_by"], "approved_by": self.approver, "rationale": match.get("rationale", ""),
+                "assigned_by": match["assigned_by"], "approved_by": self.approver_now(), "rationale": match.get("rationale", ""),
             })
             summary["entry_id"] = entry.get("id")
         log.info("approved %s for %s (entry %s)", match["spiffe_id"], w["name"], entry.get("id"))
         return self.state()
 
     def revoke(self, entry_id: str) -> dict:
+        self._require_admin()
         if self.client is None:
             raise PortalError("no SPIFFE server client configured")
         with self.gate.action("portal.revoke", entry_id=entry_id):
@@ -211,11 +239,12 @@ class Portal:
         return self.state()
 
     def revoke_identity(self, kind: str, ident: str, reason: str, note: str) -> dict:
+        self._require_admin()
         if self.client is None:
             raise PortalError("no SPIFFE server client configured")
         with self.gate.action("portal.revoke_identity", kind=kind, ident=ident, reason=reason):
-            self.client.revoke_svid(kind, ident, reason, self.approver, note)
-        log.info("revoked %s %s (%s) by %s", kind, ident, reason, self.approver)
+            self.client.revoke_svid(kind, ident, reason, self.approver_now(), note)
+        log.info("revoked %s %s (%s) by %s", kind, ident, reason, self.approver_now())
         return self.state()
 
     def create_grant(self, principal: str, agent: str, scopes, minutes, note: str) -> dict:
@@ -223,31 +252,45 @@ class Portal:
             raise PortalError("no SPIFFE server client configured")
         if not isinstance(scopes, list) or not isinstance(minutes, int) or isinstance(minutes, bool):
             raise PortalError("scopes must be a list and minutes a whole number")
-        with self.gate.action("portal.grants", action="create", principal=principal[:100], agent=agent):
-            self.client.create_grant(principal, agent, scopes, minutes, self.approver, note)
+        sess = _current_session.get()
+        verified = False
+        if self.auth is not None:
+            if sess is None:
+                raise PortalError("sign in first")
+            principal, verified = sess.email, True       # owner decision: always the signed-in, verified person
+        with self.gate.action("portal.grants", action="create", principal=principal[:100], agent=agent, verified=verified):
+            self.client.create_grant(principal, agent, scopes, minutes, self.approver_now(), note,
+                                     principal_verified=verified, verified_by="google" if verified else "")
         return self.state()
 
     def withdraw_grant(self, grant_id: str) -> dict:
         if self.client is None:
             raise PortalError("no SPIFFE server client configured")
+        sess = _current_session.get()
+        if self.auth is not None and (sess is None or sess.role != "admin"):
+            mine = {g["id"] for g in self.client.list_grants() if g.get("principal") == (sess.email if sess else None)}
+            if grant_id not in mine:
+                raise PortalError("you can only withdraw your own grants")
         with self.gate.action("portal.grants", action="withdraw", grant=grant_id):
-            self.client.withdraw_grant(grant_id, self.approver)
+            self.client.withdraw_grant(grant_id, self.approver_now())
         return self.state()
 
     def device(self, node_id: str, action: str) -> dict:
+        self._require_admin()
         if self.client is None:
             raise PortalError("no SPIFFE server client configured")
         with self.gate.action("portal.devices", node_id=node_id, action=action):
-            self.client.node_action(node_id, action, self.approver)
-        log.info("device %s: %s by %s", node_id[:8], action, self.approver)
+            self.client.node_action(node_id, action, self.approver_now())
+        log.info("device %s: %s by %s", node_id[:8], action, self.approver_now())
         return self.state()
 
     def build(self, build_id: str, action: str) -> dict:
+        self._require_admin()
         if self.client is None:
             raise PortalError("no SPIFFE server client configured")
         with self.gate.action("portal.builds", build_id=build_id, action=action):
-            self.client.build_action(build_id, action, self.approver)
-        log.info("build %s: %s by %s", build_id, action, self.approver)
+            self.client.build_action(build_id, action, self.approver_now())
+        log.info("build %s: %s by %s", build_id, action, self.approver_now())
         return self.state()
 
     # ---- HTTP -----------------------------------------------------------------
@@ -256,16 +299,61 @@ class Portal:
         html = _static("index.html").decode()
         return html.replace("__PORTAL_TOKEN__", self.token).encode()
 
-    def handle(self, method: str, path: str, headers, body: bytes) -> tuple[int, str, bytes]:
+    def handle(self, method: str, path: str, headers, body: bytes, query: str = ""):
+        """Return (status, content_type, body) or (status, content_type, body, extra_headers)."""
         try:
-            return self._handle(method, path, headers, body)
+            if self.auth is not None and path.startswith("/auth/"):
+                if headers.get("Host", "") not in self.allowed_hosts:
+                    self._deny("portal.request", f"unexpected Host header {headers.get('Host', '')!r}", path)
+                    return _json(421, {"error": "unexpected Host header"})
+                return self._auth_route(method, path, headers, query)
+            sess = self.auth.session(headers.get("Cookie")) if self.auth is not None else None
+            token = _current_session.set(sess)
+            try:
+                if self.auth is not None and path.startswith("/api/") and sess is None:
+                    return _json(401, {"error": "sign in with Google first", "login": "/auth/login"})
+                with self.gate.acting_as(sess.email if sess else self._typed_approver):
+                    return self._handle(method, path, headers, body)
+            finally:
+                _current_session.reset(token)
         except TraceError as e:
             log.error("refusing request, trace not writable: %s", e)
             return _json(503, {"error": "the portal cannot write its trace file; refusing to act"})
 
+    def _auth_route(self, method: str, path: str, headers, query: str):
+        redirect = urllib.parse.urlsplit(self.auth.cfg.redirect_uri)
+        if method == "GET" and path == "/auth/login":
+            # The session cookie must land on the same host Google returns to (localhost vs 127.0.0.1).
+            if headers.get("Host", "") != redirect.netloc:
+                return 302, "text/plain", b"", {"Location": f"{redirect.scheme}://{redirect.netloc}/auth/login"}
+            try:
+                self.gate.check("portal.auth.google", url=GOOGLE_AUTHORIZE, step="login")
+            except ToolDenied as e:
+                return _page(403, "Sign-in blocked by the tool policy", str(e))
+            return 302, "text/plain", b"", {"Location": self.auth.login_url()}
+        if method == "GET" and path == "/auth/callback":
+            params = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+            try:
+                self.gate.check("portal.auth.google", url=GOOGLE_TOKEN, step="callback")
+                sess = self.auth.callback(params)
+            except (AuthError, ToolDenied) as e:
+                self.gate.writer.emit("action.decision", tool="portal.auth.google", decision="deny", reason=str(e),
+                                      args={"step": "callback"})
+                return _page(403, "Sign-in failed", str(e))
+            self.gate.writer.emit("action.result", tool="portal.auth.google", outcome="ok", actor=sess.email,
+                                  summary={"role": sess.role})
+            log.info("signed in: %s (%s)", sess.email, sess.role)
+            return 302, "text/plain", b"", {"Location": "/", "Set-Cookie": self.auth.set_cookie(sess)}
+        if method == "POST" and path == "/auth/logout":
+            if not hmac.compare_digest(headers.get("X-Portal-Token", "").encode(), self.token.encode()):
+                return _json(403, {"error": "missing or invalid portal token; reload the page"})
+            self.auth.logout(headers.get("Cookie"))
+            return 200, "application/json", b'{"signed_out": true}', {"Set-Cookie": self.auth.clear_cookie()}
+        return _json(404, {"error": "not found"})
+
     def _deny(self, what: str, reason: str, path: str) -> None:
         self.gate.writer.emit("action.decision", tool=what, decision="deny", reason=reason,
-                              args={"path": path}, actor=self.approver)
+                              args={"path": path}, actor=self.approver_now())
 
     def _handle(self, method: str, path: str, headers, body: bytes) -> tuple[int, str, bytes]:
         if headers.get("Host", "") not in self.allowed_hosts:
@@ -354,6 +442,17 @@ SECURITY_HEADERS = {
 }
 
 
+_current_session: contextvars.ContextVar = contextvars.ContextVar("portal_session", default=None)
+
+
+def _page(status: int, title: str, message: str):
+    t, m = html_mod.escape(title), html_mod.escape(message)
+    body = (f"<!doctype html><meta charset=utf-8><title>{t}</title><link rel=stylesheet href=/portal.css>"
+            f"<main style='max-width:640px;margin:48px auto;padding:0 16px'><h1>{t}</h1><p>{m}</p>"
+            f"<p><a href='/'>Back to the portal</a></p></main>").encode()
+    return status, "text/html; charset=utf-8", body
+
+
 def make_handler(portal: Portal):
     class Handler(BaseHTTPRequestHandler):
         server_version = "agent-identity-portal"
@@ -364,9 +463,16 @@ def make_handler(portal: Portal):
                 status, ctype, body = _json(413, {"error": "body too large"})
             else:
                 raw = self.rfile.read(length) if length else b""
-                status, ctype, body = portal.handle(method, self.path.split("?", 1)[0], self.headers, raw)
+                path, _, query = self.path.partition("?")
+                result = portal.handle(method, path, self.headers, raw, query)
+                status, ctype, body = result[:3]
+                extra = result[3] if len(result) > 3 else {}
+            if length > MAX_BODY:
+                extra = {}
             self.send_response(status)
             self.send_header("Content-Type", ctype)
+            for k, v in extra.items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             for k, v in SECURITY_HEADERS.items():
                 self.send_header(k, v)

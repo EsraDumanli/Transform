@@ -92,6 +92,13 @@
       "methods": [
         "ps"
       ]
+    },
+    "portal.auth.google": {
+      "origins": [
+        "https://accounts.google.com",
+        "https://oauth2.googleapis.com",
+        "https://www.googleapis.com"
+      ]
     }
   },
   "attestation_rubric": {

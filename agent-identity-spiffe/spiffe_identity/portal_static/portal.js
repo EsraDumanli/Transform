@@ -63,6 +63,14 @@ function badge(att) {
 function render() {
   $("td").textContent = state.trust_domain;
   $("approver").textContent = state.approver;
+  const a = state.auth || { mode: "typed" };
+  document.body.classList.toggle("role-user", a.mode === "google" && a.role !== "admin");
+  $("whoami").hidden = a.mode !== "google";
+  $("logout-btn").hidden = a.mode !== "google";
+  if (a.mode === "google") {
+    $("whoami").replaceChildren(document.createTextNode("Signed in as "), el("strong", { text: a.email }),
+      el("span", { cls: "role-tag", text: a.role }));
+  }
   $("cfgname").textContent = state.config || "?";
   $("cfgsources").textContent = state.sources && state.sources.length ? `(scans: ${state.sources.join(", ")})` : "";
   const scan = state.scan;
@@ -165,12 +173,12 @@ function renderWorkloads(proposals, statuses) {
 
     const act = el("td", { cls: "act" });
     if (st.key === "pending") {
-      const b = el("button", { cls: "btn small primary", text: "Approve" });
+      const b = el("button", { cls: "btn small primary admin-only", text: "Approve" });
       b.type = "button";
       b.addEventListener("click", (ev) => { ev.stopPropagation(); approve(p, b); });
       act.append(b);
     } else if (st.key === "registered") {
-      const b = el("button", { cls: "btn small danger", text: "Delete entry" });
+      const b = el("button", { cls: "btn small danger admin-only", text: "Delete entry" });
       b.type = "button";
       b.addEventListener("click", (ev) => { ev.stopPropagation(); revoke(st.entry, b); });
       act.append(b);
@@ -226,7 +234,7 @@ function renderEntries(proposals) {
     const inScan = proposals.some((p) => p.spiffe_id === e.spiffe_id && sameSelectors(e.selectors, p.workload.selectors));
     const idCell = el("td", { cls: "id mono", text: e.spiffe_id });
     if (!inScan) idCell.append(el("span", { cls: "reason", text: "not seen in the last scan" }));
-    const b = el("button", { cls: "btn small danger", text: "Delete entry" });
+    const b = el("button", { cls: "btn small danger admin-only", text: "Delete entry" });
     b.type = "button";
     b.addEventListener("click", () => revoke(e, b));
     body.append(el("tr", {}, idCell, el("td", {}, badge(e.extra && e.extra.attestation)), el("td", { cls: "hide-sm", text: e.source || "—" }), el("td", { cls: "hide-sm", text: e.assigned_by || "—" }),
@@ -256,7 +264,7 @@ function renderDevices() {
   for (const n of state.nodes) {
     const act = el("td", { cls: "act" });
     const button = (label, cls, action, question) => {
-      const b = el("button", { cls: `btn small ${cls}`, text: label });
+      const b = el("button", { cls: `btn small ${cls} admin-only`, text: label });
       b.type = "button";
       b.addEventListener("click", async () => {
         if (!confirm(question)) return;
@@ -289,7 +297,7 @@ function renderBuilds() {
   for (const b of state.builds) {
     const act = el("td", { cls: "act" });
     for (const [label, cls, action] of [["Approve", "primary", "approve"], ["Reject", "danger", "reject"]]) {
-      const btn = el("button", { cls: `btn small ${cls}`, text: label });
+      const btn = el("button", { cls: `btn small ${cls} admin-only`, text: label });
       btn.type = "button";
       btn.addEventListener("click", async () => {
         const q = action === "approve"
@@ -330,7 +338,7 @@ function renderIdentities() {
     const status = el("td", {}, el("span", { cls: `pill ${r.revoked ? "unassigned" : "registered"}`, text: r.revoked ? "Revoked" : "Active" }));
     const act = el("td", { cls: "act" });
     if (!r.revoked && state.revoke_reasons.length) {
-      const wrap = el("div", { cls: "rv" });
+      const wrap = el("div", { cls: "rv admin-only" });
       const sel = el("select", { title: "Reason" });
       sel.setAttribute("aria-label", "Revocation reason");
       for (const reason of state.revoke_reasons) { const o = el("option", { text: reason.replace("_", " ") }); o.value = reason; sel.append(o); }
@@ -353,6 +361,11 @@ function renderGrants() {
   body.replaceChildren();
   const lim = state.grant_limits;
   form.hidden = !lim;
+  const google = state.auth && state.auth.mode === "google";
+  $("g-principal").disabled = google;
+  if (google) $("g-principal").value = state.auth.email;
+  $("g-principal-note").hidden = !google;
+  $("g-principal-note").textContent = google ? "You, verified by Google sign-in" : "";
   if (lim) {
     $("g-minutes").max = lim.max_grant_minutes;
     $("g-limits").textContent = `Policy: at most ${lim.max_grant_minutes} min · scope types: ${lim.allowed_scope_types.join(", ")}`;
@@ -373,7 +386,8 @@ function renderGrants() {
   const pillFor = { active: "registered", withdrawn: "unassigned", expired: "unassigned", not_yet_valid: "pending" };
   for (const g of state.grants) {
     const act = el("td", { cls: "act" });
-    if (g.state === "active") {
+    const mineOrAdmin = state.auth.mode !== "google" || state.auth.role === "admin" || g.principal === state.auth.email;
+    if (g.state === "active" && mineOrAdmin) {
       const b = el("button", { cls: "btn small danger", text: "Withdraw" });
       b.type = "button";
       b.addEventListener("click", async () => {
@@ -408,7 +422,7 @@ $("grant-form").addEventListener("submit", async (ev) => {
   const body = { principal: $("g-principal").value.trim(), agent_spiffe_id: $("g-agent").value, scopes, minutes, note: $("g-note").value.trim() };
   // Check before sending, and say exactly what's wrong.
   if (!body.agent_spiffe_id) return formStatus("Pick an agent identity. If the list is empty, approve an agent in “Discovered workloads” first.");
-  if (!body.principal) return formStatus("Type the person's name.");
+  if (!body.principal && !(state.auth && state.auth.mode === "google")) return formStatus("Type the person's name.");
   const bad = scopes.filter((x) => !SCOPE_RES.some((re) => re.test(x)));
   if (!scopes.length) return formStatus("Add at least one scope, one per line, e.g. tool:tickets.read");
   if (bad.length) return formStatus(`Not a valid scope: ${bad.join(", ")}. Use tool:<server>.<tool> (with a dot), data:path:<path or glob>, or data:host:<hostname>.`);
@@ -420,7 +434,7 @@ $("grant-form").addEventListener("submit", async (ev) => {
   try {
     state = await api("/api/grant", body);
     $("grant-form").reset();
-    render();
+    render();   // re-fills the locked Person field in Google mode
     formStatus(`Grant created: ${body.principal} → ${body.agent_spiffe_id} for ${minutes} min.`, "info");
   } catch (err) {
     formStatus(`Couldn't create the grant: ${err.message}`);
@@ -484,4 +498,20 @@ $("scan-btn").addEventListener("click", async () => {
 });
 ["f-text", "f-kind", "f-status"].forEach((id) => $(id).addEventListener("input", () => state && render()));
 
-api("/api/state").then((s) => { state = s; render(); }).catch((err) => banner(`Could not load the portal state: ${err.message}`));
+function showSignIn(show) {
+  $("signin").hidden = !show;
+  $("app").hidden = show;
+  $("scan-btn").hidden = show;
+}
+
+fetch("/api/state").then(async (res) => {
+  if (res.status === 401) { showSignIn(true); return; }
+  const s = await res.json();
+  if (!res.ok) throw new Error(s.error || `HTTP ${res.status}`);
+  showSignIn(false); state = s; render();
+}).catch((err) => banner(`Could not load the portal state: ${err.message}`));
+
+$("logout-btn").addEventListener("click", async () => {
+  await fetch("/auth/logout", { method: "POST", headers: { "X-Portal-Token": TOKEN } });
+  location.reload();
+});

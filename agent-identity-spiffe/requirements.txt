@@ -1,3 +1,6 @@
 cryptography>=42
 # Optional: only needed when llm.enabled is true
 anthropic>=2.8
+# Optional: only needed for Google sign-in to the portal
+google-auth>=2.30
+requests>=2.31

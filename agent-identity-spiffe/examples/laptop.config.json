@@ -26,7 +26,15 @@
   "portal": {
     "listen_host": "127.0.0.1",
     "listen_port": 8765,
-    "scan_file": "../.data/laptop/last-scan.json"
+    "scan_file": "../.data/laptop/last-scan.json",
+    "auth": {
+      "provider": "google",
+      "client_id_env": "GOOGLE_CLIENT_ID",
+      "client_secret_env": "GOOGLE_CLIENT_SECRET",
+      "redirect_uri": "http://localhost:8765/auth/callback",
+      "allowlist_file": "../.data/allowed-users.json",
+      "session_minutes": 60
+    }
   },
   "discovery": {
     "ai_agents": {

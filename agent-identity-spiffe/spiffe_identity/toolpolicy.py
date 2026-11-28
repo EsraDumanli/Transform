@@ -229,6 +229,7 @@ TOOLS: dict[str, dict] = {
     "server.grants.withdraw": {},
     "portal.grants": {},
     "portal.auth.google": {"required": {"origins": _origin_list}},
+    "portal.trace": {},
 }
 
 

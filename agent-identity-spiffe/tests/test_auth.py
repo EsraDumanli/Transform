@@ -171,6 +171,8 @@ def test_portal_requires_sign_in_and_enforces_roles(tmp_path):
     assert state["auth"] == {"mode": "google", "verified": True, "email": USER, "name": "Test", "role": "user"}
     st, err = api(p, "POST", "/api/scan", user)
     assert st == 409 and "admin" in err["error"]                               # users can't run admin actions
+    st, _, out = p.handle("GET", "/api/trace", H({"Host": "localhost:8765", "Cookie": user}), b"", "")[:3]
+    assert st == 403 and b"admin" in out                                       # trace is admin-only
     st, out = api(p, "POST", "/api/grant", user, {"principal": "Someone Else", "agent_spiffe_id": "spiffe://demo.local/a",
                                                    "scopes": ["tool:x.y"], "minutes": 10})
     assert st == 200

@@ -130,6 +130,27 @@
       <p class="fine">Names are typed, not verified. Scopes are recorded and shown, but <strong>not yet enforced</strong>: enforcement comes with the MCP gateway. Withdrawing a grant stops new delegated identities; ones already issued end no later than the grant's end time.</p>
     </section>
 
+    <section aria-labelledby="tr-h" class="admin-only">
+      <div class="section-head">
+        <h2 id="tr-h">Trace</h2>
+        <div class="filters">
+          <select id="t-component" aria-label="Component"><option value="">All components</option><option>agent</option><option>portal</option><option>server</option></select>
+          <input id="t-tool" placeholder="Tool or run, e.g. server. or portal.approve" aria-label="Tool filter">
+          <input id="t-trace" placeholder="Trace ID" aria-label="Trace ID" size="10">
+          <label class="chk"><input id="t-denied" type="checkbox"> Denied only</label>
+          <button id="t-load" class="btn small primary" type="button">Load trace</button>
+        </div>
+      </div>
+      <p id="t-file" class="fine"></p>
+      <div class="table-wrap">
+        <table class="grid trace">
+          <thead><tr><th>Time</th><th>Trace</th><th>Component</th><th>Event</th><th>Tool / run</th><th>Result</th><th class="hide-sm">Details</th></tr></thead>
+          <tbody id="t-body"></tbody>
+        </table>
+      </div>
+      <p id="t-empty" class="empty">Click “Load trace” to show the newest events. Click a trace ID to see that whole run.</p>
+    </section>
+
     <section aria-labelledby="en-h">
       <h2 id="en-h">Registered identities on the SPIFFE server</h2>
       <div class="table-wrap">

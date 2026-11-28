@@ -204,3 +204,11 @@ dl.assign dd { margin: 0; word-break: break-word; }
 .role-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 4px; background: var(--code-bg); }
 body.role-user .admin-only { display: none !important; }
 #app[hidden], .signin[hidden] { display: none; }
+.trace td { font-size: 12.5px; padding: 6px 10px; }
+.trace .tid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
+.trace .details { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); word-break: break-word; max-width: 420px; }
+.res-allow, .res-ok { color: var(--ok); font-weight: 700; }
+.res-deny, .res-error { color: var(--bad); font-weight: 700; }
+.chk { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
+.filters input[type="checkbox"] { width: auto; margin: 0; }
+#t-trace { width: 120px; }

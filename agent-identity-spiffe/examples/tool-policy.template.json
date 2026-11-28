@@ -123,7 +123,8 @@
         "https://oauth2.googleapis.com",
         "https://www.googleapis.com"
       ]
-    }
+    },
+    "portal.trace": {}
   },
   "attestation_rubric": {
     "macos-se-node+codesign": "<high|medium|low>",

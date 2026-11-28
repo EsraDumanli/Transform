@@ -8,6 +8,9 @@ Two methods, both opt-in:
     - MCP server configs (``.mcp.json``, ``mcp.json``,
       ``claude_desktop_config.json``) with an ``mcpServers`` object; each
       server becomes one workload.
+* Read ``manifest_files``: specific files, e.g. Claude Code's ``~/.claude.json``
+  (user-scoped ``mcpServers`` plus per-project ``projects.<path>.mcpServers``).
+  Only the MCP server entries are read; nothing else in the file is kept.
 * Probe ``a2a_urls`` for ``/.well-known/agent-card.json`` (and the older
   ``/.well-known/agent.json``).
 """
@@ -34,32 +37,72 @@ class AIAgents:
 
     def __init__(self, cfg: dict, gate, opener=None):
         self.dirs = cfg.get("manifest_dirs") or []
+        self.files = cfg.get("manifest_files") or []
         self.max_depth = cfg.get("max_depth")
         self.urls = cfg.get("a2a_urls") or []
         self.timeout = cfg.get("timeout_seconds")
         self.gate = gate
         self._open = opener or _gated_opener(gate).open
-        if not self.dirs and not self.urls:
-            raise ConfigError("ai-agents: set manifest_dirs and/or a2a_urls; nothing is scanned by default")
-        if self.dirs and not (isinstance(self.max_depth, int) and self.max_depth > 0):
-            raise ConfigError("ai-agents: max_depth must be a positive integer when manifest_dirs is set")
+        if not self.dirs and not self.files and not self.urls:
+            raise ConfigError("ai-agents: set manifest_dirs, manifest_files and/or a2a_urls; nothing is scanned by default")
+        # Each manifest_dirs entry is a path string (uses max_depth) or
+        # {"path": ..., "max_depth": N, "label": "demo"}: its own depth, and a label
+        # added to everything found there (e.g. to mark made-up demo agents).
+        norm = []
+        for entry in self.dirs:
+            if isinstance(entry, str):
+                path, depth, label = entry, self.max_depth, ""
+            elif isinstance(entry, dict):
+                extra = set(entry) - {"path", "max_depth", "label"}
+                if extra:
+                    raise ConfigError(f"ai-agents: manifest_dirs entry has unknown key(s) {sorted(extra)}")
+                path, depth, label = entry.get("path"), entry.get("max_depth", self.max_depth), entry.get("label", "")
+                if not isinstance(path, str) or not path:
+                    raise ConfigError("ai-agents: each manifest_dirs object needs a 'path'")
+                if not isinstance(label, str) or len(label) > 40:
+                    raise ConfigError("ai-agents: 'label' must be a short string")
+            else:
+                raise ConfigError("ai-agents: manifest_dirs entries must be paths or {path, max_depth, label} objects")
+            if not (isinstance(depth, int) and not isinstance(depth, bool) and depth > 0):
+                raise ConfigError(f"ai-agents: max_depth must be a positive integer for {path} (per entry or overall)")
+            norm.append((path, depth, label))
+        self.dirs = norm
         if self.urls and not (isinstance(self.timeout, (int, float)) and self.timeout > 0):
             raise ConfigError("ai-agents: timeout_seconds must be > 0 when a2a_urls is set")
 
     def discover(self) -> tuple[list[Workload], list[str]]:
         out: list[Workload] = []
         warns: list[str] = []
-        for d in self.dirs:
+        for d, depth, label in self.dirs:
             root = Path(d).expanduser()
             try:
                 with self.gate.action("discovery.ai_agents.read_manifests", path=str(root)) as summary:
-                    ws, w = self._walk(root)
+                    ws, w = self._walk(root, depth)
+                    for wl in ws:
+                        if label:
+                            wl.attributes["label"] = label
                     summary["workloads"] = len(ws)
             except ToolDenied as e:
                 warns.append(f"ai-agents: {e}")
                 continue
             out += ws
             warns += w
+        for f in self.files:
+            path = Path(f).expanduser()
+            if not path.is_file():
+                warns.append(f"ai-agents: {path} not found (skipped)")
+                continue
+            try:
+                with self.gate.action("discovery.ai_agents.read_manifests", path=str(path)) as summary:
+                    ws = parse_mcp_file(path)
+                    summary["workloads"] = len(ws)
+            except ToolDenied as e:
+                warns.append(f"ai-agents: {e}")
+                continue
+            except (OSError, ValueError) as e:
+                warns.append(f"ai-agents: {path}: {e}")
+                continue
+            out += ws
         for u in self.urls:
             try:
                 out.append(self._probe(u))
@@ -71,7 +114,7 @@ class AIAgents:
 
     # ---- manifests ------------------------------------------------------------
 
-    def _walk(self, root: Path) -> tuple[list[Workload], list[str]]:
+    def _walk(self, root: Path, max_depth: int) -> tuple[list[Workload], list[str]]:
         out, warns = [], []
         if not root.is_dir():
             return out, [f"ai-agents: {root} is not a directory"]
@@ -82,7 +125,7 @@ class AIAgents:
 
         for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
             depth = len(Path(dirpath).resolve().parts) - base_depth
-            dirnames[:] = [] if depth >= self.max_depth - 1 else [d for d in dirnames if d not in SKIP_DIRS]
+            dirnames[:] = [] if depth >= max_depth - 1 else [d for d in dirnames if d not in SKIP_DIRS]
             for fn in filenames:
                 p = Path(dirpath) / fn
                 if fn not in A2A_NAMES and fn not in MCP_NAMES:
@@ -178,34 +221,66 @@ def parse_a2a_file(path: Path) -> Workload | None:
     return _card_workload(card, str(path.resolve()))
 
 
+def _safe_url(url: str) -> str:
+    """Keep scheme, host and path only: query strings and user:password@ often carry tokens."""
+    from urllib.parse import urlsplit, urlunsplit
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return "(unparseable URL)"
+    host = u.hostname or ""
+    if u.port:
+        host = f"{host}:{u.port}"
+    return urlunsplit((u.scheme, host, u.path, "", ""))
+
+
 def parse_mcp_file(path: Path) -> list[Workload]:
     try:
         data = json.loads(path.read_text())
     except json.JSONDecodeError as e:
         raise ValueError(f"not valid JSON: {e}") from e
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    if not isinstance(servers, dict):
+    if not isinstance(data, dict):
         return []
     origin = str(path.resolve())
+    out = _mcp_servers(data.get("mcpServers"), origin, scope="user" if path.name == ".claude.json" else "")
+    # Claude Code keeps project-scoped servers under projects.<project path>.mcpServers
+    projects = data.get("projects")
+    if isinstance(projects, dict):
+        for proj in sorted(projects):
+            entry = projects[proj]
+            if isinstance(entry, dict):
+                out += _mcp_servers(entry.get("mcpServers"), origin, scope="project", project=str(proj))
+    return out
+
+
+def _mcp_servers(servers, origin: str, scope: str = "", project: str = "") -> list[Workload]:
+    if not isinstance(servers, dict):
+        return []
     out = []
     for name in sorted(servers):
         s = servers[name] if isinstance(servers[name], dict) else {}
         attrs = {"protocol": "mcp", "origin": origin, "server_name": name}
+        if scope:
+            attrs["scope"] = scope
+        if project:
+            attrs["project"] = project
         transport = s.get("type") or ("http" if s.get("url") else "stdio" if s.get("command") else "")
         if transport:
             attrs["transport"] = transport
         if s.get("command"):
             attrs["command"] = str(s["command"])
         if s.get("url"):
-            attrs["url"] = str(s["url"])
+            attrs["url"] = _safe_url(str(s["url"]))
         # args and env often hold secrets (tokens on the command line), so they
         # are counted, never copied.
         if s.get("args"):
             attrs["arg_count"] = str(len(s["args"]))
         if s.get("env"):
             attrs["env_count"] = str(len(s["env"]))
+        selectors = [f"ai:mcp-config:{origin}", f"ai:mcp-server:{name}"]
+        if project:
+            selectors.append(f"ai:mcp-project:{project}")
         out.append(Workload(
-            source="ai-agents", kind=KIND_MCP_SERVER, name=name, attributes=attrs,
-            selectors=[f"ai:mcp-config:{origin}", f"ai:mcp-server:{name}"],
+            source="ai-agents", kind=KIND_MCP_SERVER, name=name, attributes=attrs, selectors=selectors,
         ))
     return out

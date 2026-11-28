@@ -404,7 +404,9 @@ class App:
                     raise LifecycleError("that agent identity has no registration entry")
                 g = self.grants.create(str(req.get("principal", "")), agent, scopes, minutes,
                                        str(req.get("created_by", "")), lim["max_grant_minutes"],
-                                       lim["allowed_scope_types"], str(req.get("note", "")))
+                                       lim["allowed_scope_types"], str(req.get("note", "")),
+                                       principal_verified=req.get("principal_verified") is True,
+                                       verified_by=str(req.get("verified_by", ""))[:40])
                 summary.update({"grant": g.id, "not_after": g.not_after})
             log.info("delegation grant %s: %s -> %s (%s) until %s", g.id, g.principal, g.agent_spiffe_id, g.scopes, g.not_after)
             return _json(201, {**g.__dict__, "state": g.state()})

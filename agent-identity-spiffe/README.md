@@ -46,6 +46,7 @@ spiffe_identity/
   pipeline.py          discover -> policy -> LLM, and the saved-scan snapshot (shared by CLI + portal)
   nodes.py             device (node) attestation: enrolled keys, one-time challenges, evidence, confidence
   lifecycle.py         issuance log, revocation (signed CRL + JWT list, fail-closed checker), delegation grants
+  auth.py              Google sign-in for the portal (OIDC + PKCE, allowlist, admin/user roles)
   toolpolicy.py        deny-by-default tool policy: the single gate every action passes through
   trace.py             the trace file: every decision, result, run and log line as JSON
   portal.py            local web portal (localhost only): view, scan, approve, revoke
@@ -54,13 +55,14 @@ spiffe_identity/
 examples/
   demo.config.json     localhost demo against the made-up fixtures below
   demo.tool-policy.json   tool policy for the demo (allows only what the demo needs)
-  laptop.tool-policy.json tool policy for scanning your own Mac (see "Tool policy and trace")
+  laptop.config.json   scans YOUR computer: Claude Desktop, Claude Code (~/.claude.json), agent processes
+  laptop.tool-policy.json tool policy for laptop.config.json (reads only those two places; all features on)
   tool-policy.template.json every tool and limit, with <placeholders>
   config.template.json every option, with <placeholders> you fill in
   manifests/           DEMO FIXTURES: one A2A agent card, one MCP config (made up)
 scripts/               setup.sh (venv + install), demo.sh (full flow in the terminal), portal.sh (server + portal),
                        dev_fake_node_agent.py (TEST ONLY: software-key stand-in for the Mac node agent)
-tests/                 127 tests, no network access needed
+tests/                 142 tests, no network access needed
 ```
 
 ## Quickstart (demo, localhost only)
@@ -111,6 +113,54 @@ agent-discovery jwt --config examples/demo.config.json --spiffe-id spiffe://demo
 ```
 
 `python -m spiffe_identity.cli ...` and `python -m spiffe_identity.server ...` work without installing, as long as you run them from this folder.
+
+## Run it on your own computer (detect your real agents)
+
+The demo only scans made-up files. To scan **your** machine instead:
+
+```bash
+export SPIFFE_ADMIN_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+```
+
+```bash
+CONFIG=examples/laptop.config.json ./scripts/portal.sh "Your Name"
+```
+
+Then click **Scan now**. `examples/laptop.config.json` looks in:
+
+| Where | What it finds |
+|---|---|
+| `~/Library/Application Support/Claude/claude_desktop_config.json` | Claude Desktop's MCP servers |
+| `~/.claude.json` | Claude Code's MCP servers, both user-wide and per-project (shown with the project path) |
+| `../../job-search-agent/agent-card.json` | the Job Search Agent's card (name, skills); if `python app.py` is running **from that folder**, the process is merged into it, so it shows as one **ai-agent** marked running |
+| `examples/manifests/` | the made-up demo agents, shown with a **DEMO** tag so they can't be confused with real ones |
+| Running processes (`ps`) | Python / Node / `npx` / `uvx` processes whose command line contains `app.py`, `mcp` or `modelcontextprotocol`, e.g. the Job Search Agent started with `python app.py`, or running MCP servers |
+
+**Agents, MCP servers and processes:** the *kind* column says how something was found.
+- **ai-agent:** it has an agent card.
+- **mcp-server:** an app's MCP config lists it.
+- **process:** only the OS process list shows it.
+
+When a running process's working folder contains an agent card, the two are **merged** into one ai-agent (attribute `running: yes`, plus the process's pid, executable and folder). An interpreter's path (Python, Node…) identifies the interpreter, not your app, so it never raises confidence above Low.
+
+**Notes:**
+- **Only those places are read.** The tool policy (`examples/laptop.tool-policy.json`) allows reading only those two paths. Everything else (other folders, Docker, Kubernetes, network scans, the LLM) is blocked, and every read is in the trace.
+- **Secrets aren't kept:**
+  - MCP server arguments and environment variables are **counted, not copied**,
+  - query strings and `user:password@` are **removed from URLs**,
+  - nothing else in `~/.claude.json` is kept.
+- **Separate data:** it uses `.data/laptop`, so demo data doesn't mix in. Delete that folder to start over.
+- **To scan more places** (e.g. `.mcp.json` files in your code folders): add the folder to `manifest_dirs` in the config **and** to `discovery.ai_agents.read_manifests.paths` in the policy. Both are needed; the policy decides.
+- **"0 workloads"** with a warning like "not a directory" just means that app isn't installed or has no MCP servers configured.
+
+## Google sign-in (optional)
+
+Setup and design: [AUTH-GOOGLE.md](AUTH-GOOGLE.md).
+
+- **What it does:** with an OAuth client from your own Google Cloud account, the portal requires **Sign in with Google**. Only accounts on `.data/allowed-users.json` get in.
+- **Roles:** **admins** approve agents, devices, builds and revocations. **Users** can only delegate their own access.
+- **Verified records:** approvals and revocations are recorded under the signed-in email, and grants are always for the signed-in person, marked verified.
+- **Without the two `GOOGLE_*` environment variables,** the portal keeps the typed-name mode.
 
 ## The portal
 

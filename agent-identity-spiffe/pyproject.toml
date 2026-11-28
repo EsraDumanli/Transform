@@ -13,6 +13,7 @@ dependencies = ["cryptography>=42"]
 
 [project.optional-dependencies]
 llm = ["anthropic>=2.8"]
+google = ["google-auth>=2.30", "requests>=2.31"]
 dev = ["pytest>=8"]
 
 [project.scripts]

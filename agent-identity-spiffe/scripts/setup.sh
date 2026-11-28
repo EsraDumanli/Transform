@@ -18,5 +18,5 @@ fi
 "$PYTHON" -m venv .venv
 . .venv/bin/activate
 pip install --upgrade pip >/dev/null
-pip install -e ".[llm,dev]"
+pip install -e ".[llm,google,dev]"
 echo "Done ($(python --version)). Activate with: source .venv/bin/activate"

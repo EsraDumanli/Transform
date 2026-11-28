@@ -235,6 +235,7 @@ class Grant:
     withdrawn_by: str = ""
     withdrawn_at: str = ""
     principal_verified: bool = False
+    verified_by: str = ""             # e.g. "google": who verified the principal (the portal's sign-in)
 
     def state(self, now: dt.datetime | None = None) -> str:
         now = now or _utcnow()
@@ -256,7 +257,8 @@ class GrantStore:
             self.grants = {g["id"]: Grant(**g) for g in json.loads(self.path.read_text())}
 
     def create(self, principal: str, agent_spiffe_id: str, scopes, minutes: int, created_by: str,
-               max_minutes: int, allowed_types: list[str], note: str = "") -> Grant:
+               max_minutes: int, allowed_types: list[str], note: str = "", principal_verified: bool = False,
+               verified_by: str = "") -> Grant:
         principal = (principal or "").strip()
         if not principal or len(principal) > 100:
             raise LifecycleError("principal (the person's name) is required, up to 100 characters")
@@ -280,7 +282,8 @@ class GrantStore:
         now = _utcnow()
         g = Grant(id="g_" + secrets.token_hex(8), principal=principal, agent_spiffe_id=str(sid),
                   scopes=sorted(set(scopes)), not_before=_iso(now), not_after=_iso(now + dt.timedelta(minutes=minutes)),
-                  created_by=created_by.strip(), created_at=_iso(now), note=note)
+                  created_by=created_by.strip(), created_at=_iso(now), note=note,
+                  principal_verified=bool(principal_verified), verified_by=verified_by if principal_verified else "")
         with self._lock:
             self.grants[g.id] = g
             self._save_locked()

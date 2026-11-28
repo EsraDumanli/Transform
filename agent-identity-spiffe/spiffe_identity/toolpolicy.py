@@ -35,6 +35,7 @@ Example::
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import ipaddress
 import json
@@ -227,6 +228,7 @@ TOOLS: dict[str, dict] = {
     "server.grants.list": {},
     "server.grants.withdraw": {},
     "portal.grants": {},
+    "portal.auth.google": {"required": {"origins": _origin_list}},
 }
 
 
@@ -440,7 +442,13 @@ def _check_grant(lim, a, n):
     return f"scope type(s) {bad} aren't allowed" if bad else None
 
 
+def _check_google(lim, a, n):
+    o = origin(a["url"])
+    return None if o in lim["origins"] else f"{o} is not an allowed Google endpoint"
+
+
 _CHECKS = {
+    "portal.auth.google": _check_google,
     "server.svid.revoke": _check_revoke,
     "server.grants.create": _check_grant,
     "server.svid.attested": _check_attested,
@@ -467,9 +475,28 @@ class ToolGate:
     def __init__(self, policy: ToolPolicy, writer: trace_mod.TraceWriter, actor: str = ""):
         self.policy = policy
         self.writer = writer
-        self.actor = actor
+        self._default_actor = actor
+        self._actor_var: contextvars.ContextVar = contextvars.ContextVar(f"actor_{id(self)}", default=None)
         self._lock = threading.Lock()
         self._calls: dict[str, int] = {}
+
+    @property
+    def actor(self) -> str:
+        """Who is acting: the signed-in person for this request, else the gate's default."""
+        v = self._actor_var.get()
+        return v if v is not None else self._default_actor
+
+    @actor.setter
+    def actor(self, value: str) -> None:
+        self._default_actor = value
+
+    @contextlib.contextmanager
+    def acting_as(self, who: str):
+        token = self._actor_var.set(who)
+        try:
+            yield
+        finally:
+            self._actor_var.reset(token)
 
     def new_run(self) -> None:
         """Reset per-run counters (e.g. llm max_calls_per_run)."""

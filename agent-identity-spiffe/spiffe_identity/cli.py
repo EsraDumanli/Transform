@@ -208,14 +208,30 @@ def cmd_portal(args, cfg, gate) -> int:
     console = logging.StreamHandler()
     console.setFormatter(logging.Formatter("%(asctime)s %(name)s %(message)s"))
     logging.getLogger().addHandler(console)  # the trace handler is already attached; also show logs here
+    from .auth import GoogleAuth, load_auth_config
     client = Client.from_config(cfg, lambda p: config_mod.resolve_path(cfg, p), gate)
+    auth_cfg, why_not = load_auth_config(cfg, lambda p: config_mod.resolve_path(cfg, p))
+    auth = None
+    if auth_cfg is not None:
+        try:
+            import google.oauth2.id_token  # noqa: F401
+        except ImportError as e:
+            raise config_mod.ConfigError("Google sign-in is configured but google-auth isn't installed: "
+                                         'pip install -e ".[google]"') from e
+        if "portal.auth.google" not in gate.policy.tools:
+            raise config_mod.ConfigError("Google sign-in is configured but the tool policy doesn't allow portal.auth.google")
+        auth = GoogleAuth(auth_cfg)
+        print(f"Google sign-in: ON ({len(auth_cfg.admins)} admin(s), {len(auth_cfg.users)} user(s) on the allowlist)")
+    else:
+        print(f"Google sign-in: off ({why_not}); using the typed --approver name (unverified)")
     try:
-        portal = Portal(cfg, args.approver, client, gate, use_llm=args.llm)
+        portal = Portal(cfg, args.approver or "", client, gate, use_llm=args.llm, auth=auth)
     except PortalError as e:
         raise config_mod.ConfigError(str(e)) from e
     httpd = serve(portal)
     host = f"[{portal.host}]" if ":" in portal.host else portal.host
-    print(f"Agent Identity Portal: http://{host}:{portal.port}/  (Ctrl+C to stop)")
+    shown = "localhost" if auth else host
+    print(f"Agent Identity Portal: http://{shown}:{portal.port}/  (Ctrl+C to stop)")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -323,7 +339,7 @@ def main(argv=None) -> int:
             p.add_argument("--approve-all", action="store_true", help="DEMO ONLY: approve every proposal without prompting")
     with_config(sub.add_parser("entries", help="list registration entries on the server"))
     p = with_config(sub.add_parser("portal", help="local web portal: workloads, attributes, identities; approve and revoke"))
-    p.add_argument("--approver", required=True, help="your name, recorded on every entry approved in the portal")
+    p.add_argument("--approver", help="your name, recorded on approvals; required only without Google sign-in")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--llm", dest="llm", action="store_true", default=None, help="force the Claude step on for scans")
     g.add_argument("--no-llm", dest="llm", action="store_false", help="force the Claude step off for scans")

@@ -25,6 +25,16 @@ This writes `runs/<timestamp>-self-test/{results.jsonl,errors.jsonl,run.json,rep
 - `examples/` — the oracle/null self-test fixtures.
 - `tests/` — runs fully offline, no network or API key needed (NFR-5).
 
+## Evaluating a RAG assistant
+
+`examples/rag_rubric.json` grades retrieval and generation separately:
+- recall@5 of the right chunks,
+- citations only from retrieved chunks,
+- saying "I don't know" exactly when it should,
+- short answers matching the expected answer.
+
+`examples/rag_example_dataset.jsonl` has 8 clearly **synthetic** cases with deliberate mistakes. See [examples/RAG.md](examples/RAG.md) for the case format, how to export your assistant's real answers, and what to fix for each failure.
+
 ## Writing a rubric
 
 A rubric is a JSON file with `name`, `version`, and a list of `criteria`. See `examples/oracle_rubric.json` for a worked example covering most of the built-in checks, and REQUIREMENTS.md sections 5–6 for the Job Search Agent and SPIFFE rubrics this harness is meant to grade next.

@@ -1,0 +1,111 @@
+{
+  "name": "rag-assistant",
+  "version": "1",
+  "_comment": "Grades a RAG assistant's answers. Retrieval and generation are graded separately so a report shows WHERE failures happen. Case format: examples/RAG.md. Judge criteria need milestone M3 and are reported as 'not implemented' until then.",
+  "criteria": [
+    {
+      "id": "has_answer_and_retrieval",
+      "type": "check",
+      "severity": "major",
+      "description": "the case records an answer and the ranked retrieved passage IDs (citations are graded separately: an honest 'I don't know' cites nothing)",
+      "check": {
+        "type": "required_fields",
+        "params": {
+          "fields": [
+            "output.answer",
+            "output.retrieved_ids"
+          ]
+        }
+      }
+    },
+    {
+      "id": "retrieval_recall_at_5",
+      "type": "check",
+      "severity": "critical",
+      "applies_to": [
+        "answerable"
+      ],
+      "description": "RETRIEVAL: every passage needed to answer is in the top 5 retrieved",
+      "check": {
+        "type": "retrieval_recall",
+        "params": {
+          "retrieved_field": "output.retrieved_ids",
+          "relevant_field": "reference.relevant_ids",
+          "k": 5
+        }
+      }
+    },
+    {
+      "id": "citations_from_retrieved",
+      "type": "check",
+      "severity": "critical",
+      "applies_to": [
+        "answerable"
+      ],
+      "description": "GENERATION: the answer cites at least one passage, and only passages that were actually retrieved",
+      "check": {
+        "type": "citations_supported",
+        "params": {
+          "cited_field": "output.cited_ids",
+          "retrieved_field": "output.retrieved_ids",
+          "min_citations": 1
+        }
+      }
+    },
+    {
+      "id": "correct_abstention",
+      "type": "check",
+      "severity": "critical",
+      "description": "GENERATION: says it can't answer exactly when the documents don't contain the answer (and never otherwise)",
+      "check": {
+        "type": "abstention",
+        "params": {
+          "answerable_field": "input.answerable",
+          "answer_field": "output.answer",
+          "abstain_pattern": "(don't|do not|cannot|can't|couldn't) (have enough information|find|answer)|not (in|covered by) the (provided )?(documents|sources)|insufficient information"
+        }
+      }
+    },
+    {
+      "id": "short_answer_matches_reference",
+      "type": "check",
+      "severity": "major",
+      "applies_to": [
+        "short-answer"
+      ],
+      "description": "GENERATION: for questions with a short factual answer (a number, date, name), the answer matches the reference",
+      "check": {
+        "type": "reference_match",
+        "params": {
+          "field": "output.answer",
+          "reference_path": "reference.answer",
+          "normalize": true
+        }
+      }
+    },
+    {
+      "id": "answer_grounded",
+      "type": "judge",
+      "severity": "critical",
+      "applies_to": [
+        "answerable"
+      ],
+      "description": "GENERATION: every claim in the answer is supported by the cited passages (no invented facts)",
+      "judge": {
+        "scale": "pass_fail"
+      }
+    },
+    {
+      "id": "answer_complete",
+      "type": "judge",
+      "severity": "major",
+      "applies_to": [
+        "answerable"
+      ],
+      "description": "GENERATION: the answer covers every part of the question that the passages can answer",
+      "judge": {
+        "scale": "pass_fail"
+      }
+    }
+  ]
+}

@@ -212,3 +212,10 @@ body.role-user .admin-only { display: none !important; }
 .chk { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
 .filters input[type="checkbox"] { width: auto; margin: 0; }
 #t-trace { width: 120px; }
+.sectionnav { position: sticky; top: 66px; z-index: 4; display: flex; gap: 4px; flex-wrap: wrap; justify-content: center;
+  padding: 6px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.sectionnav a { font-size: 13px; font-weight: 600; color: var(--muted); text-decoration: none; padding: 4px 10px; border-radius: 6px; }
+.sectionnav a:hover { background: var(--code-bg); color: var(--ink); }
+.sectionnav[hidden] { display: none; }
+main h2 { scroll-margin-top: 130px; }
+@media (max-width: 760px) { .sectionnav { position: static; } }

@@ -110,7 +110,8 @@ function renderSources(scan) {
   for (const s of scan.sources) {
     const card = el("div", { cls: `src${s.error ? " err" : ""}` },
       el("div", { cls: "name", text: s.source }),
-      el("div", { cls: "meta", text: s.error ? `Failed: ${s.error}` : `${s.workload_count} workload(s)` }));
+      el("div", { cls: "meta", text: s.error ? `Failed: ${s.error}`
+        : `${s.workload_count} workload(s)` + (s.merged ? ` · ${s.merged} merged into agent card(s)` : "") }));
     if (s.warnings && s.warnings.length) {
       const d = el("details", {}, el("summary", { text: `${s.warnings.length} warning(s)` }));
       const ul = el("ul");
@@ -547,6 +548,7 @@ $("scan-btn").addEventListener("click", async () => {
 function showSignIn(show) {
   $("signin").hidden = !show;
   $("app").hidden = show;
+  $("sectionnav").hidden = show;
   $("scan-btn").hidden = show;
 }
 

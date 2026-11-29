@@ -106,6 +106,7 @@ def test_job_search_agent_card_and_process_merge_into_one_agent(tmp_path):
     assert merged.kind == "ai-agent" and merged.attributes["running"] == "yes" and merged.attributes["pid"] == "3722"
     assert f"unix:cwd:{card_dir}" in merged.selectors and notes
     assert merged.source == "ai-agents" and merged.attributes["also_seen_by"] == "processes"
+    assert results[1].merged == 1 and results[0].merged == 0
     assert attestation_method(merged.selectors) == "process-name"                  # interpreter path doesn't count
 
 

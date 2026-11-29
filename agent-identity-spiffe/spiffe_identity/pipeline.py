@@ -52,6 +52,7 @@ def correlate(results: list[discovery.Result]) -> list[str]:
                 cards.setdefault(os.path.dirname(origin), w)
     notes = []
     for r in results:
+        r.merged = 0
         keep = []
         for w in r.workloads:
             card = cards.get(w.attributes.get("cwd", "")) if w.kind == "process" else None
@@ -63,6 +64,7 @@ def correlate(results: list[discovery.Result]) -> list[str]:
                                     "process_uid": w.attributes.get("uid", "")})
             card.selectors = sorted(set(card.selectors) | set(w.selectors))
             card.attributes["also_seen_by"] = "processes"   # source stays "ai-agents" so policy rules keep matching
+            r.merged += 1
             notes.append(f"merged process {w.name} into agent card '{card.name}' (runs from {w.attributes['cwd']})")
         r.workloads = keep
     return notes
@@ -113,7 +115,8 @@ def snapshot(cfg: dict, scan: Scan) -> dict:
         "trust_domain": cfg["trust_domain"],
         "scanned_at": scan.scanned_at,
         "sources": [
-            {"source": r.source, "workload_count": len(r.workloads), "warnings": r.warnings, "error": r.error}
+            {"source": r.source, "workload_count": len(r.workloads), "merged": getattr(r, "merged", 0),
+             "warnings": r.warnings, "error": r.error}
             for r in scan.results
         ],
         "notes": scan.notes,

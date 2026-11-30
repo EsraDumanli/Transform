@@ -110,7 +110,8 @@ function renderSources(scan) {
   for (const s of scan.sources) {
     const card = el("div", { cls: `src${s.error ? " err" : ""}` },
       el("div", { cls: "name", text: s.source }),
-      el("div", { cls: "meta", text: s.error ? `Failed: ${s.error}` : `${s.workload_count} workload(s)` }));
+      el("div", { cls: "meta", text: s.error ? `Failed: ${s.error}`
+        : `${s.workload_count} workload(s)` + (s.merged ? ` · ${s.merged} merged into agent card(s)` : "") }));
     if (s.warnings && s.warnings.length) {
       const d = el("details", {}, el("summary", { text: `${s.warnings.length} warning(s)` }));
       const ul = el("ul");
@@ -444,6 +445,52 @@ $("grant-form").addEventListener("submit", async (ev) => {
   }
 });
 
+// ---- trace view ---------------------------------------------------------------
+
+function traceDetails(e) {
+  if (e.event === "action.decision") return `${e.reason || ""} ${e.args && Object.keys(e.args).length ? JSON.stringify(e.args) : ""}`;
+  if (e.event === "action.result") return `${e.duration_ms ?? ""} ms ${e.summary && Object.keys(e.summary).length ? JSON.stringify(e.summary) : ""}${e.error ? " — " + e.error : ""}`;
+  if (e.event === "run.end") return `${e.status} · ${e.duration_ms} ms`;
+  if (e.event === "log") return `${e.level} ${e.logger}: ${e.message}`;
+  return "";
+}
+
+async function loadTrace() {
+  const q = new URLSearchParams({ limit: "300" });
+  if ($("t-component").value) q.set("component", $("t-component").value);
+  if ($("t-tool").value.trim()) q.set("tool", $("t-tool").value.trim());
+  if ($("t-trace").value.trim()) q.set("trace_id", $("t-trace").value.trim());
+  if ($("t-denied").checked) q.set("denied", "1");
+  const body = $("t-body"), empty = $("t-empty");
+  try {
+    const data = await api(`/api/trace?${q}`);
+    body.replaceChildren();
+    $("t-file").textContent = `File: ${data.file}${data.truncated ? " (showing the newest part only)" : ""} · ${data.events.length} event(s), newest first`;
+    empty.hidden = data.events.length > 0;
+    empty.textContent = "No events match these filters.";
+    for (const e of data.events) {
+      const tid = el("span", { cls: "tid", text: (e.trace_id || "").slice(0, 8), title: e.trace_id ? "Show this whole run" : "" });
+      if (e.trace_id) tid.addEventListener("click", () => { $("t-trace").value = e.trace_id.slice(0, 8); $("t-tool").value = ""; $("t-denied").checked = false; loadTrace(); });
+      const result = e.decision || e.outcome || (e.event === "run.end" ? (String(e.status).startsWith("ok") ? "ok" : "error") : "");
+      body.append(el("tr", {},
+        el("td", { cls: "mono", text: (e.ts || "").slice(11, 23) , title: e.ts }),
+        el("td", {}, tid),
+        el("td", { text: e.component || "" }),
+        el("td", { text: e.event || "" }),
+        el("td", { cls: "mono", text: e.tool || e.name || "" }),
+        el("td", { cls: `res-${result}`, text: result }),
+        el("td", { cls: "hide-sm details", text: traceDetails(e) + (e.actor ? ` · by ${e.actor}` : "") })));
+    }
+  } catch (err) {
+    body.replaceChildren();
+    empty.hidden = false;
+    empty.textContent = `Couldn't load the trace: ${err.message}`;
+  }
+}
+$("t-load").addEventListener("click", loadTrace);
+$("t-trace").addEventListener("keydown", (ev) => { if (ev.key === "Enter") loadTrace(); });
+$("t-tool").addEventListener("keydown", (ev) => { if (ev.key === "Enter") loadTrace(); });
+
 // ---- actions ------------------------------------------------------------------
 
 async function run(btn, label, fn) {
@@ -501,6 +548,7 @@ $("scan-btn").addEventListener("click", async () => {
 function showSignIn(show) {
   $("signin").hidden = !show;
   $("app").hidden = show;
+  $("sectionnav").hidden = show;
   $("scan-btn").hidden = show;
 }
 

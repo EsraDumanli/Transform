@@ -213,3 +213,34 @@ def test_end_to_end_over_http_with_real_server(tmp_path):
     finally:
         phttpd.shutdown()
         httpd.shutdown()
+
+
+def test_trace_view(tmp_path):
+    gate = pgate(tmp_path, {**PORTAL_TOOLS, "portal.trace": {}})
+    p = Portal(make_cfg(tmp_path), "Esra", FakeClient(), gate, token=TOKEN)
+    with gate.run("demo.run") as tid:
+        with gate.action("portal.scan"):
+            pass
+    try:
+        gate.check("discovery.docker.list_containers", socket="/x")
+    except Exception:
+        pass
+    def get(q=""):
+        st, _, out = p.handle("GET", "/api/trace", headers(), b"", q)[:3]
+        return st, json.loads(out)
+    st, data = get("limit=50")
+    assert st == 200 and data["file"].endswith("trace.jsonl")
+    events = data["events"]
+    assert events[0]["tool"] == "portal.trace"                                 # viewing the trace is itself traced
+    assert events[1]["decision"] == "deny"                                     # then newest first
+    assert [e["tool"] for e in get("denied=1")[1]["events"]] == ["discovery.docker.list_containers"]
+    run = get("trace_id=" + tid[:8])[1]["events"]
+    assert {e["trace_id"] for e in run} == {tid} and len(run) == 4
+    assert all(e["tool"].startswith("portal.") or e.get("name", "").startswith("portal.")
+               for e in get("tool=portal.")[1]["events"])
+
+
+def test_trace_view_needs_the_policy(tmp_path):
+    p = Portal(make_cfg(tmp_path), "Esra", FakeClient(), pgate(tmp_path), token=TOKEN)      # no portal.trace
+    st, _, out = p.handle("GET", "/api/trace", headers(), b"", "")[:3]
+    assert st == 403 and b"not listed" in out

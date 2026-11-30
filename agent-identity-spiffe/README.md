@@ -62,7 +62,7 @@ examples/
   manifests/           DEMO FIXTURES: one A2A agent card, one MCP config (made up)
 scripts/               setup.sh (venv + install), demo.sh (full flow in the terminal), portal.sh (server + portal),
                        dev_fake_node_agent.py (TEST ONLY: software-key stand-in for the Mac node agent)
-tests/                 142 tests, no network access needed
+tests/                 144 tests, no network access needed
 ```
 
 ## Quickstart (demo, localhost only)
@@ -284,6 +284,8 @@ agent-discovery trace --config examples/demo.config.json --denied
 ```bash
 agent-discovery trace --config examples/demo.config.json --trace-id cb0001d5
 ```
+
+**In the portal:** the **Trace** section (admins only, needs `portal.trace` in the policy) shows the newest events, with filters. Click a trace ID to see a whole run across the portal and server.
 
 Other filters: `--tool server.`, `--component portal`, `--last 50`, and `--json` for raw lines. Every command also prints its `trace id` when it starts, so you can look that run up afterwards.
 

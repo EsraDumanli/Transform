@@ -40,6 +40,7 @@ import contextvars
 import hmac
 import html as html_mod
 import urllib.parse
+from pathlib import Path
 import ipaddress
 import json
 import logging
@@ -293,6 +294,46 @@ class Portal:
         log.info("build %s: %s by %s", build_id, action, self.approver_now())
         return self.state()
 
+    # ---- trace view -----------------------------------------------------------
+
+    TRACE_TAIL_BYTES = 2 * 1024 * 1024    # read at most the last 2 MB of the trace file
+
+    def trace_events(self, params: dict) -> dict:
+        """The newest trace events, filtered. Reads only the tail of the file."""
+        path = Path(self.gate.policy.trace_file)
+        try:
+            limit = max(1, min(int(params.get("limit", 200)), 1000))
+        except ValueError:
+            limit = 200
+        if not path.exists():
+            return {"file": str(path), "events": [], "truncated": False}
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            f.seek(max(0, size - self.TRACE_TAIL_BYTES))
+            raw = f.read().decode("utf-8", errors="replace").splitlines()
+        if size > self.TRACE_TAIL_BYTES:
+            raw = raw[1:]                       # first line is probably cut in half
+        comp, tool, tid = params.get("component", ""), params.get("tool", ""), params.get("trace_id", "")
+        denied = params.get("denied") in ("1", "true")
+        out = []
+        for line in reversed(raw):
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if comp and e.get("component") != comp:
+                continue
+            if tool and not (str(e.get("tool", "")).startswith(tool) or str(e.get("name", "")).startswith(tool)):
+                continue
+            if tid and not str(e.get("trace_id", "")).startswith(tid):
+                continue
+            if denied and e.get("decision") != "deny":
+                continue
+            out.append(e)
+            if len(out) >= limit:
+                break
+        return {"file": str(path), "events": out, "truncated": size > self.TRACE_TAIL_BYTES}
+
     # ---- HTTP -----------------------------------------------------------------
 
     def page(self) -> bytes:
@@ -313,7 +354,7 @@ class Portal:
                 if self.auth is not None and path.startswith("/api/") and sess is None:
                     return _json(401, {"error": "sign in with Google first", "login": "/auth/login"})
                 with self.gate.acting_as(sess.email if sess else self._typed_approver):
-                    return self._handle(method, path, headers, body)
+                    return self._handle(method, path, headers, body, query)
             finally:
                 _current_session.reset(token)
         except TraceError as e:
@@ -355,7 +396,7 @@ class Portal:
         self.gate.writer.emit("action.decision", tool=what, decision="deny", reason=reason,
                               args={"path": path}, actor=self.approver_now())
 
-    def _handle(self, method: str, path: str, headers, body: bytes) -> tuple[int, str, bytes]:
+    def _handle(self, method: str, path: str, headers, body: bytes, query: str = "") -> tuple[int, str, bytes]:
         if headers.get("Host", "") not in self.allowed_hosts:
             self._deny("portal.request", f"unexpected Host header {headers.get('Host', '')!r}", path)
             return _json(421, {"error": "unexpected Host header"})
@@ -364,6 +405,16 @@ class Portal:
         if method == "GET" and path in STATIC_ASSETS:
             name, ctype = STATIC_ASSETS[path]
             return 200, ctype, _static(name)
+        if method == "GET" and path == "/api/trace":
+            try:
+                self._require_admin()
+                self.gate.check("portal.trace")      # unlisted in the policy -> denied (and traced)
+            except PortalError as e:
+                return _json(403, {"error": str(e)})
+            except ToolDenied as e:
+                return _json(403, {"error": str(e)})
+            params = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+            return _json(200, self.trace_events(params))
         if method == "GET" and path == "/api/state":
             with self.gate.run("portal.view"):
                 return _json(200, self.state())

@@ -85,7 +85,7 @@ Decisions already made (from our conversation):
 - **FR-16:** **Privacy allowlist.** Only the case fields listed in the rubric's `send_fields` are sent to the API. For example, resume text is never sent unless you list it. **[OPEN Q4]**
 - **FR-17:** **Cost controls:**
   - a `--dry-run` that shows which cases and criteria would be judged, plus a rough upper-bound cost estimate, without calling the API,
-  - a `max_cases` limit, and a hard spending cap per run that stops judging when reached, **[OPEN Q5]**
+  - a `max_cases` limit, and a hard spending cap per run that stops judging when reached (**decided: $5 per run**, `--max-cost-usd`)
   - actual tokens and cost recorded from each API response's `usage`, never estimated after the fact.
 - **FR-18:** Judge model: Claude Opus 5.5 (`claude-opus-5-5`) by default, configurable per rubric. The served model recorded in each response is checked against the requested model; a mismatch is flagged in the report. **[OPEN Q6]**
 - **FR-19:** API problems are retried with backoff and a capped number of attempts:
@@ -177,7 +177,7 @@ Decisions only you can make. Each one changes what gets built.
 2. **Q2: Job Search data.** Do you already have postings in `data/job_agent.db` from earlier runs? Without them (your API balance is low), M2 needs a small hand-made sample dataset, and I won't invent realistic-looking postings without you agreeing to clearly labelled synthetic ones.
 3. **Q3: Criteria.** Are the criteria in sections 5 and 6 the right ones? What should be added, removed, or have its severity changed?
 4. **Q4: Privacy.** May the judge ever see resume text, or only the parsed target roles and a short skills summary you write yourself?
-5. **Q5: Budget.** **Answered: $5 per run** (enforced by `--max-cost-usd`, checked against each call's worst case). What spending cap per run should the default config file use? There's no built-in default, but the example config needs a value you choose.
+5. **Q5: Budget.** **Answered: $5 per run**, enforced by `--max-cost-usd` and checked against each call's worst case. There is still no built-in default: every judged run must pass the cap explicitly.
 6. **Q6: Judge model.** Opus 5.5 by default. Do you want a cheaper model option (e.g. Sonnet 5.5 or Haiku 5.5) for bulk runs? That's your call on cost versus quality.
 7. **Q7: Calibration.** How many cases are you willing to label by hand per criterion (e.g. 20–30), and what agreement threshold makes a judge "trusted"?
 8. **Q8: Report format.** Markdown only, or also a self-contained HTML report like the portal?

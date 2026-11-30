@@ -141,12 +141,20 @@ def _normalize_text(value: Any) -> str:
 def _reference_match(case: Case, params: dict, context: CheckContext) -> CheckResult:
     if case.reference is None:
         return CheckResult(STATUS_NOT_APPLICABLE, "case has no 'reference'")
+    # Optional 'reference_path' (e.g. 'reference.answer') when the reference holds more than one value.
+    ref_path = params.get("reference_path")
+    if ref_path is not None:
+        if not case.has(ref_path):
+            return CheckResult(STATUS_NOT_APPLICABLE, f"case has no '{ref_path}'")
+        expected = case.get(ref_path)
+    else:
+        expected = case.reference
     value = _get_field(case, params)
     normalize = params.get("normalize", True)
-    ok = _normalize_text(value) == _normalize_text(case.reference) if normalize else value == case.reference
+    ok = _normalize_text(value) == _normalize_text(expected) if normalize else value == expected
     if ok:
         return CheckResult(STATUS_PASS, "matches reference")
-    return CheckResult(STATUS_FAIL, f"'{value}' does not match reference '{case.reference}'", evidence=value)
+    return CheckResult(STATUS_FAIL, f"'{value}' does not match reference '{expected}'", evidence=value)
 
 
 def _duplicate(case: Case, params: dict, context: CheckContext) -> CheckResult:
@@ -227,6 +235,90 @@ def _spiffe_id_valid(case: Case, params: dict, context: CheckContext) -> CheckRe
     return CheckResult(STATUS_PASS, f"'{value}' is a valid SPIFFE ID in trust domain '{trust_domain}'")
 
 
+# ---- RAG checks ------------------------------------------------------------------------
+# Case convention (see examples/RAG.md): output.retrieved_ids (ranked), output.cited_ids,
+# output.answer, input.answerable, reference.relevant_ids, reference.answer.
+
+def _id_list(case: Case, path: str) -> list[str] | None:
+    value = case.get(path)
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        return None
+    return value
+
+
+def _retrieval_recall(case: Case, params: dict, context: CheckContext) -> CheckResult:
+    """Pass if every relevant passage appears in the top-k retrieved passages."""
+    for key in ("retrieved_field", "relevant_field", "k"):
+        if key not in params:
+            return CheckResult(STATUS_ERROR, f"'retrieval_recall' check needs a '{key}' param")
+    k = params["k"]
+    if not isinstance(k, int) or isinstance(k, bool) or k <= 0:
+        return CheckResult(STATUS_ERROR, "'k' must be a positive integer")
+    if not case.has(params["relevant_field"]):
+        return CheckResult(STATUS_NOT_APPLICABLE, f"case has no '{params['relevant_field']}'")
+    relevant = _id_list(case, params["relevant_field"])
+    retrieved = _id_list(case, params["retrieved_field"])
+    if relevant is None or retrieved is None:
+        return CheckResult(STATUS_ERROR, "retrieved and relevant fields must be lists of passage IDs")
+    if not relevant:
+        return CheckResult(STATUS_NOT_APPLICABLE, "no relevant passages expected (e.g. an unanswerable question)")
+    top = retrieved[:k]
+    missing = [r for r in relevant if r not in top]
+    found = len(relevant) - len(missing)
+    if missing:
+        ranks = {m: (retrieved.index(m) + 1 if m in retrieved else None) for m in missing}
+        return CheckResult(STATUS_FAIL, f"recall@{k} = {found}/{len(relevant)}; missing {missing} "
+                                        f"(rank in full list: {ranks})", evidence={"missing": missing, "ranks": ranks})
+    return CheckResult(STATUS_PASS, f"recall@{k} = {found}/{len(relevant)}")
+
+
+def _citations_supported(case: Case, params: dict, context: CheckContext) -> CheckResult:
+    """Pass if the answer cites at least `min_citations` passages, all of which were retrieved."""
+    for key in ("cited_field", "retrieved_field", "min_citations"):
+        if key not in params:
+            return CheckResult(STATUS_ERROR, f"'citations_supported' check needs a '{key}' param")
+    min_c = params["min_citations"]
+    if not isinstance(min_c, int) or isinstance(min_c, bool) or min_c < 0:
+        return CheckResult(STATUS_ERROR, "'min_citations' must be a whole number >= 0")
+    cited = _id_list(case, params["cited_field"])
+    retrieved = _id_list(case, params["retrieved_field"])
+    if cited is None or retrieved is None:
+        return CheckResult(STATUS_ERROR, "cited and retrieved fields must be lists of passage IDs")
+    phantom = [c for c in cited if c not in retrieved]
+    if phantom:
+        return CheckResult(STATUS_FAIL, f"cites passage(s) that were never retrieved: {phantom}", evidence=phantom)
+    if len(cited) < min_c:
+        return CheckResult(STATUS_FAIL, f"{len(cited)} citation(s); at least {min_c} required", evidence=cited)
+    return CheckResult(STATUS_PASS, f"{len(cited)} citation(s), all from retrieved passages")
+
+
+def _abstention(case: Case, params: dict, context: CheckContext) -> CheckResult:
+    """Pass if the assistant says it can't answer exactly when the question is unanswerable.
+
+    Unanswerable + abstained = pass; unanswerable + answered = fail (invented an answer);
+    answerable + abstained = fail (false 'I don't know'); answerable + answered = pass.
+    """
+    for key in ("answerable_field", "answer_field", "abstain_pattern"):
+        if key not in params:
+            return CheckResult(STATUS_ERROR, f"'abstention' check needs a '{key}' param")
+    answerable = case.get(params["answerable_field"])
+    if not isinstance(answerable, bool):
+        return CheckResult(STATUS_ERROR, f"'{params['answerable_field']}' must be true or false")
+    answer = case.get(params["answer_field"])
+    if not isinstance(answer, str):
+        return CheckResult(STATUS_ERROR, f"'{params['answer_field']}' must be a string")
+    try:
+        abstained = re.search(params["abstain_pattern"], answer, re.IGNORECASE) is not None
+    except re.error as exc:
+        return CheckResult(STATUS_ERROR, f"invalid abstain_pattern: {exc}")
+    if not answerable and not abstained:
+        return CheckResult(STATUS_FAIL, "question is unanswerable from the documents, but the assistant answered anyway",
+                           evidence=answer[:200])
+    if answerable and abstained:
+        return CheckResult(STATUS_FAIL, "question is answerable, but the assistant said it couldn't answer", evidence=answer[:200])
+    return CheckResult(STATUS_PASS, "abstained correctly" if abstained else "answered an answerable question")
+
+
 register_check("required_fields", _required_fields)
 register_check("json_schema", _json_schema)
 register_check("regex", lambda case, params, ctx: _regex(case, params, ctx, negate=False))
@@ -237,3 +329,6 @@ register_check("reference_match", _reference_match)
 register_check("duplicate", _duplicate)
 register_check("url_reachable", _url_reachable)
 register_check("spiffe_id_valid", _spiffe_id_valid)
+register_check("retrieval_recall", _retrieval_recall)
+register_check("citations_supported", _citations_supported)
+register_check("abstention", _abstention)

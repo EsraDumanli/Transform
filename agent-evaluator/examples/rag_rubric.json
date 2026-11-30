@@ -107,5 +107,16 @@
         "scale": "pass_fail"
       }
     }
-  ]
+  ],
+  "judge_settings": {
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "max_tokens": 4000,
+    "send_fields": [
+      "input.question",
+      "output.answer",
+      "output.cited_passages"
+    ],
+    "_comment": "Only these case fields are sent to the Anthropic API. Passage text leaves the machine: remove output.cited_passages here if your documents are confidential (the judge will then answer 'insufficient information')."
+  }
 }

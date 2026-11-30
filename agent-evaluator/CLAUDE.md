@@ -6,7 +6,7 @@ The design is fully specified in [REQUIREMENTS.md](REQUIREMENTS.md) — read it 
 
 ## Current status
 
-M1 (skeleton) is built: case schema, rubric loader/validator, the full built-in deterministic check library (including RAG checks `retrieval_recall`, `citations_supported`, `abstention`, and `reference_match` with `reference_path`; see `examples/RAG.md`), the runner, `results.jsonl`/`errors.jsonl`/`run.json`/`report.md` output, and the oracle/null self-test (FR-29). No adapters (M2), no LLM judge execution (M3 — `judge`-type criteria are recorded as `judge_not_implemented` errors, never graded), no calibration (M4), no compare mode or HTML report (M5).
+M1 (skeleton) is built: case schema, rubric loader/validator, the full built-in deterministic check library (including RAG checks `retrieval_recall`, `citations_supported`, `abstention`, and `reference_match` with `reference_path`; see `examples/RAG.md`), the runner, `results.jsonl`/`errors.jsonl`/`run.json`/`report.md` output, and the oracle/null self-test (FR-29). M3 (LLM judge) is built in `agent_eval/judge.py`: opt-in via `--judge --max-cost-usd <amount>` (owner's cap: $5 per run), `--dry-run` for the worst-case cost, rubric-level `judge_settings` (model, effort, max_tokens, send_fields; no defaults), structured output, privacy allowlist, untrusted-data framing, per-call worst-case budget checks, transcripts in `judge_transcripts/`, served-model and unfound-evidence flags; API problems are errors, never fails. Tests use a fake client. No adapters (M2), no calibration (M4: judge verdicts are reported as uncalibrated), no compare mode or HTML report (M5).
 
 ## Working in this repo
 

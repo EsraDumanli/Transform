@@ -41,6 +41,7 @@ class Rubric:
     version: str
     criteria: tuple[Criterion, ...]
     source: str = "<unknown>"
+    judge_settings: dict | None = None     # model, effort, max_tokens, send_fields (validated when the judge runs)
 
 
 def _parse_criterion(raw: dict, index: int, problems: list[str]) -> Criterion | None:
@@ -75,6 +76,10 @@ def _parse_criterion(raw: dict, index: int, problems: list[str]) -> Criterion | 
             levels = scale.get("levels")
             if not isinstance(levels, dict) or not levels:
                 problems.append(f"{where} ('{cid}'): likert scale needs a non-empty 'levels' description map")
+            elif not all(str(k).isdigit() for k in levels):
+                problems.append(f"{where} ('{cid}'): likert level keys must be whole numbers, e.g. '1'..'5'")
+            elif str(scale.get("pass_at")) not in {str(k) for k in levels}:
+                problems.append(f"{where} ('{cid}'): likert scale needs 'pass_at', one of its level keys")
         else:
             problems.append(f"{where} ('{cid}'): scale must be 'pass_fail' or a likert scale with levels")
 
@@ -137,7 +142,8 @@ def load_rubric(path: str | Path) -> Rubric:
     if problems:
         raise RubricError(problems)
 
-    return Rubric(name=str(raw["name"]), version=str(raw["version"]), criteria=tuple(criteria), source=str(path))
+    return Rubric(name=str(raw["name"]), version=str(raw["version"]), criteria=tuple(criteria), source=str(path),
+                  judge_settings=raw.get("judge_settings"))
 
 
 def validate_rubric(rubric: Rubric, known_checks: set[str]) -> list[str]:
@@ -170,5 +176,6 @@ def hash_rubric(rubric: Rubric) -> str:
             }
             for c in sorted(rubric.criteria, key=lambda c: c.id)
         ],
+        "judge_settings": rubric.judge_settings,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()

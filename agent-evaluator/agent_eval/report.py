@@ -23,7 +23,15 @@ def render_report(rubric: Rubric, verdicts: list, errors: list, manifest: dict[s
         f"({manifest['dataset']['case_count']} cases, hash `{manifest['dataset']['hash'][:12]}`)"
     )
     lines.append(f"- Rubric hash: `{manifest['rubric']['hash'][:12]}`")
-    lines.append(f"- Judge: {'enabled' if manifest['judge']['enabled'] else 'disabled'}")
+    j = manifest["judge"]
+    if j.get("enabled"):
+        served = ", ".join(f"{m} ×{n}" for m, n in j.get("served_models", {}).items()) or "none"
+        lines.append(f"- Judge: enabled, {j['model']} (effort {j['effort']}); {j['calls']} call(s); "
+                     f"cost ${j['spent_usd']:.4f} of ${j['cap_usd']:.2f} cap"
+                     + ("; **cap reached: some judge criteria were not graded**" if j.get("budget_exhausted") else ""))
+        lines.append(f"- Judge models that actually answered: {served}")
+    else:
+        lines.append("- Judge: disabled")
     lines.append(f"- Network checks: {'enabled' if manifest['settings']['allow_network'] else 'disabled'}")
     lines.append("")
 
@@ -74,8 +82,13 @@ def render_report(rubric: Rubric, verdicts: list, errors: list, manifest: dict[s
     if judge_criteria:
         lines.append("## Judge criteria")
         lines.append("")
+        enabled = manifest["judge"].get("enabled")
         for c in judge_criteria:
-            lines.append(f"- `{c.id}`: uncalibrated, don't rely on it yet (judge not implemented before M3)")
+            if enabled:
+                lines.append(f"- `{c.id}`: graded by the judge, but **uncalibrated**: don't rely on it until it has been "
+                             "checked against hand labels (calibration lands in M4)")
+            else:
+                lines.append(f"- `{c.id}`: not graded (run with `--judge --max-cost-usd <amount>`)")
         lines.append("")
 
     return "\n".join(lines) + "\n"

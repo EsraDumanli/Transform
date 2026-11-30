@@ -177,7 +177,7 @@ Decisions only you can make. Each one changes what gets built.
 2. **Q2: Job Search data.** Do you already have postings in `data/job_agent.db` from earlier runs? Without them (your API balance is low), M2 needs a small hand-made sample dataset, and I won't invent realistic-looking postings without you agreeing to clearly labelled synthetic ones.
 3. **Q3: Criteria.** Are the criteria in sections 5 and 6 the right ones? What should be added, removed, or have its severity changed?
 4. **Q4: Privacy.** May the judge ever see resume text, or only the parsed target roles and a short skills summary you write yourself?
-5. **Q5: Budget.** What spending cap per run should the default config file use? There's no built-in default, but the example config needs a value you choose.
+5. **Q5: Budget.** **Answered: $5 per run** (enforced by `--max-cost-usd`, checked against each call's worst case). What spending cap per run should the default config file use? There's no built-in default, but the example config needs a value you choose.
 6. **Q6: Judge model.** Opus 5.5 by default. Do you want a cheaper model option (e.g. Sonnet 5.5 or Haiku 5.5) for bulk runs? That's your call on cost versus quality.
 7. **Q7: Calibration.** How many cases are you willing to label by hand per criterion (e.g. 20–30), and what agreement threshold makes a judge "trusted"?
 8. **Q8: Report format.** Markdown only, or also a self-contained HTML report like the portal?

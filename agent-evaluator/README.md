@@ -2,7 +2,7 @@
 
 A report-only harness that grades any agent's outputs against a rubric: deterministic checks first, an optional Claude judge for what a rule can't decide. See [REQUIREMENTS.md](REQUIREMENTS.md) for the full design and the open questions still being decided.
 
-**Status: M1 (skeleton) only.** Case schema, rubric loader/validator, the built-in deterministic check library, the runner, and markdown reporting all work. No adapters yet (`cases` is a stub), no LLM judge yet (`judge`-type criteria are recorded as errors, not graded), no calibration or compare mode.
+**Status: M1 (skeleton) + M3 (LLM judge).** Case schema, rubric loader/validator, the built-in deterministic check library, the runner, and markdown reporting all work. No adapters yet (`cases` is a stub), the **Claude judge** grades `judge` criteria when you pass `--judge --max-cost-usd <amount>` (see examples/RAG.md, "Running the Claude judge"); no calibration or compare mode.
 
 ## Quickstart
 

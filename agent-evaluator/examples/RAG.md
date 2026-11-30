@@ -32,6 +32,7 @@ Open `runs/<timestamp>-rag-assistant-…/report.md`.
 | `output.answer` | your assistant | its answer text |
 | `output.retrieved_ids` | your assistant | IDs of the chunks it retrieved, **best first**. Use any stable ID, e.g. `<doc>#<chunk number>`. |
 | `output.cited_ids` | your assistant | chunk IDs the answer cites (empty when it says it can't answer) |
+| `output.cited_passages` | your assistant, optional | `{chunk ID: chunk text}` for the cited chunks. Needed only by the judge criteria ("is every claim supported?"). Without it, the judge answers "insufficient information". The text **is sent to the Anthropic API** when the judge runs. |
 | `reference.relevant_ids` | you (test set) | the chunk(s) that actually contain the answer (empty for unanswerable questions) |
 | `reference.answer` | you (test set), optional | the expected answer, for short factual answers only (tag the case `short-answer`) |
 | `tags` | you | `answerable` or `unanswerable`, plus `short-answer` where it applies |
@@ -66,7 +67,7 @@ To fill `cited_ids`, ask the assistant to cite chunk IDs in its answer (e.g. `[h
 | `citations_from_retrieved` | generation | no citation, or a citation of a chunk that was never retrieved (an invented source) | prompt: "answer only from the passages and cite their IDs"; structured output for citations; a verification step |
 | `correct_abstention` | generation | answered an unanswerable question (invention), **or** said "I don't know" when the answer was there | add explicit "say you don't have enough information" instructions; check that the retrieved text actually contains the answer; for false abstentions, check chunking (is the answer split across chunks?) |
 | `short_answer_matches_reference` | generation | the right chunk was retrieved, but the answer is wrong | prompt ordering (documents first, question last); "quote the relevant line, then answer"; more reasoning or effort; a stronger model |
-| `answer_grounded`, `answer_complete` | generation | (need the Claude judge, milestone M3) | reported as "not implemented" until then |
+| `answer_grounded`, `answer_complete` | generation | Claude judge: a claim isn't supported by the cited text, or part of the question is left unanswered | same as above; grounding failures usually mean the prompt doesn't insist on "only from the passages" |
 
 **Read retrieval first.** If `retrieval_recall_at_5` fails for a case, the generation criteria for that case mostly tell you about missing input, not the model.
 
@@ -79,3 +80,24 @@ To fill `cited_ids`, ask the assistant to cite chunk IDs in its answer (e.g. `[h
 5. Compare the pass rates per criterion. Compare mode, showing which cases flipped, is planned for M5; until then, compare the two `report.md` files.
 
 Use enough questions. With 100, scores naturally wobble by about ±7 points between runs, so a few points' difference may be noise.
+
+## Running the Claude judge
+
+The two judge criteria need paid API calls, so they only run when you ask, and always under a cap:
+
+```bash
+export ANTHROPIC_API_KEY=…        # in your own Terminal, never in a file or chat
+```
+
+```bash
+agent-eval run --dataset … --rubric examples/rag_rubric.json --dry-run --max-cost-usd 5
+```
+
+```bash
+agent-eval run --dataset … --rubric examples/rag_rubric.json --judge --max-cost-usd 5
+```
+
+- **`--dry-run`** calls nothing. It prints how many judge calls the run would make and the worst-case cost.
+- **The cap is enforced before each call,** using that call's worst case. If the next call might go over, judging stops, and the remaining items are reported as `budget_exhausted`, never as failures.
+- **Each call's exact input and output** is saved in `judge_transcripts/` in the run folder, so you can check what was sent and why it graded that way.
+- **The judge is uncalibrated** until you compare it with your own labels (milestone M4). Treat its verdicts as a second opinion, not a fact.
